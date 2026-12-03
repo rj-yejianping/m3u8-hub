@@ -1,0 +1,69 @@
+# m3u8-hub —— 浏览器/猫抓/纯文本 → N_m3u8DL-RE 的下载中心
+#
+#   用法：cp .env.example .env  →  改好后 docker compose up -d --build
+#   任务状态落盘在 /downloads/.hub/tasks.json，重启自动续传（按原提交顺序）
+#
+#   文件名优先级： title（页面标题） > name（猫抓资源名） > URL 末段
+services:
+  m3u8-hub:
+    build:
+      context: .
+      args:
+        BUILD_PROXY: ${BUILD_PROXY:-}
+      dockerfile_inline: |
+        FROM debian:bookworm-slim
+
+        ARG BUILD_PROXY=""
+        ENV DEBIAN_FRONTEND=noninteractive \
+            DOWNLOAD_DIR=/downloads \
+            PORT=8089
+
+        RUN http_proxy=$$BUILD_PROXY https_proxy=$$BUILD_PROXY \
+            apt-get update \
+         && apt-get install -y --no-install-recommends \
+              python3 ffmpeg curl ca-certificates tzdata \
+         && rm -rf /var/lib/apt/lists/*
+
+        ARG NRE_VERSION=v0.6.0-beta
+        ARG NRE_ASSET=N_m3u8DL-RE_v0.6.0-beta_linux-x64_20260629.tar.gz
+        RUN http_proxy=$$BUILD_PROXY https_proxy=$$BUILD_PROXY \
+            curl -fL -o /tmp/nre.tgz \
+            "https://github.com/nilaoda/N_m3u8DL-RE/releases/download/$$NRE_VERSION/$$NRE_ASSET" \
+         && tar -xzf /tmp/nre.tgz -C /usr/local/bin \
+         && chmod +x /usr/local/bin/N_m3u8DL-RE \
+         && /usr/local/bin/N_m3u8DL-RE --version \
+         && rm /tmp/nre.tgz
+
+        COPY receiver.py /app/receiver.py
+
+        WORKDIR /downloads
+        EXPOSE 8089
+        CMD ["python3", "/app/receiver.py"]
+
+    image: m3u8-hub:1.0
+    pull_policy: build
+    container_name: m3u8-hub
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "8089:8089"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      DOWNLOAD_DIR: /downloads
+      MAX_PARALLEL: "${MAX_PARALLEL:-2}"
+      NRE_THREADS: "${NRE_THREADS:-16}"
+      DEDUP_SECONDS: "${DEDUP_SECONDS:-120}"
+      KEEP_TASKS: "${KEEP_TASKS:-100}"
+      NRE_PROXY: ${NRE_PROXY:-}
+      NRE_ARGS: ${NRE_ARGS:--M format=mkv}
+      ARIA2_RPC: ${ARIA2_RPC:-}
+      ARIA2_TOKEN: ${ARIA2_TOKEN:-}
+      ARIA2_DIR: ${ARIA2_DIR:-/downloads}
+    volumes:
+      - "${DOWNLOAD_HOST_DIR:-./downloads}:/downloads"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8089/',timeout=3)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

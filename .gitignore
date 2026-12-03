@@ -1,0 +1,7 @@
+.env
+downloads/
+*.log
+.hub/
+tasks.json
+__pycache__/
+*.pyc
